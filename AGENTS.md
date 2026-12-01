@@ -48,13 +48,13 @@ cd web && npm run dev                   # 前端热更新，/api 代理到 8765
   `data/fixtures/capture.db`，供 `tests/test_capture_replay.py` 离线回放。跑它要**先停服务**
   （同一份解密缓存不该被两个读取方同时开）；产物是真实聊天，落在 `data/`（已 gitignore）。
   测试只断言"任何一次重新捕获都成立"的不变式，fixture 缺失就 skip，不造数据刷绿。
-- `wechatauto-replica/`：**git submodule**，锁定上游 1.2.6.1（62503d7）。
+- `wechatauto-replica/`：**git submodule**，锁定上游 1.3.0.2（fb883c5）。
   视为第三方依赖，**不要改动**（改动会偏离上游且 `submodule update` 会丢）。
-  需要不同行为时在本仓库 `IsolatedDB` 子类里覆写。
+  需要不同行为时在本仓库的读取器或媒体下载器子类里覆写。
   升级流程：`cd wechatauto-replica && git fetch --all --tags` → 看清
   `git log --oneline <旧pin>..origin/main` 改了哪些私有接口 → `git checkout <新 sha>`
   → 回主仓库跑 `pytest`（**`tests/test_upstream_contract.py` 会先告诉你接口动了没有**）
-  与真机对撞脚本，再 `git add wechatauto-replica` 提交 pin。
+  与真机对撞脚本，再提交子模块指针。
 
 ## 上游库的关键陷阱（已踩，务必遵守）
 - **`real_sender_id` 的 id 空间是每个消息分片库各自的 `Name2Id` 表**，
@@ -122,24 +122,23 @@ cd web && npm run dev                   # 前端热更新，/api 代理到 8765
 
 ## 钥匙与线程：谁干什么（"一直转圈"那轮的定论）
 - **图片 AES 钥匙和数据库钥匙不是一回事**：后者有 `keys.json` 落盘副本，微信没开也能读文字；
-  前者要靠微信运行时的 `cfg_dword` 现推（`MD5(str(cfg)+wxid)[:16]`），微信没开时上游
-  `extract_master_key()` 只会便宜地返回 None。**服务先启动、微信后启动 → 文字可用、图片没钥匙。**
+  前者由微信运行时的图片种子派生：4.2.0.53 优先用 `image_digest`，老版本用
+  `cfg_dword` 与微信号。服务先启动、微信后启动时，由采集线程补取种子。
 - 上游"没钥匙"的分支不是报错，是**去整块扫 Weixin.exe 内存**（`_resolve_aes_key` →
   `_scan_aes_key(monitor=True)`：扫不到每 2 秒重扫、最长 120 秒）。Python 一个进程只有
   一条线路能真正干活（GIL），它在谁的线路上扫内存，谁的接口就跟着饿死——当年
   `api.py:_link_media` 在请求线程里解密，于是消息列表**和设置页**一起转圈。
 - **所以：请求线程一律纯读**（只读自己的库，毫秒级返回）；`ImageStore` 有钥匙闸门，
-  `key_ready` 为假时 `attach()` 直接返回 None，连 `decrypt_image` 都不进，任何调用方
-  都不可能顺手触发扫描。补钥匙只允许采集线程调 `prepare_key()`，且**必须 `monitor=False`**
-  （只扫一次，扫到就落盘 `image_keys.json`，之后免费派生）。cfg 现派生出来的那份**也要落盘**
-  （上游只在扫描路径落盘），否则下次服务在微信没开时启动又要等一轮。
+  `key_ready` 为假时 `attach()` 不解密；即使已就绪，目标图片验钥匙失败也不许隐式扫描。
+  只有采集线程的 `prepare_key()` 能显式以 `monitor=False` 扫一次。扫描或种子派生拿到的
+  钥匙都落盘到 `image_keys.json`，下次启动经校验后可直接复用。
 - 采集线程每轮多做三件：`_catchup_images()`（关注会话里缺链接的图片行，限量 30、新→旧）、
   `_upgrade_images()`（有链接但还没到原图的行，真扫 10 行 + 内存冷却，见上面那条图片事实）、
   `_ensure_media_key()`（缺钥匙时补，**两把时间要分开**：`wechat_running()` 只是查进程表，
   5 秒问一次；取 cfg / 扫内存是几十秒级重活，120 秒冷却。**别把两者共用一个冷却**——
   冷却被"微信还没开"那次白问占掉，用户打开微信后还要再等满两分钟才见到图，实测踩过）。
-- **一个进程里只能有一个读取器**：缺 `cfg_dword` 时只调 `self._wx.extract_master_key()`
-  把编号填回**同一个对象**，**不要**再 `open_isolated_db()` 重开一个。上游的建库锁登记表
+- **一个进程里只能有一个读取器**：补图片种子时只更新**当前读取器**，
+  **不要**再 `open_isolated_db()` 重开一个。上游的建库锁登记表
   是**按实例**存的（`self._build_locks`），两个实例会同时重建同一份解密缓存，Windows 上
   `os.replace(tmp → dst)` 撞上没关的只读句柄就是 `[WinError 5] 拒绝访问`（实测踩过）。
   同理，跑 `scripts/capture_fixtures.py` 前必须停服务。

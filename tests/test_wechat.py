@@ -408,9 +408,9 @@ class FakeWX:
     def get_sessions(self, limit=100):
         return []
 
-    def extract_master_key(self):
-        """微信在跑时上游能从进程里读到 (主密钥, cfgDword, wxid)。"""
-        return ("master-key", 4096, "wxid_me")
+    def _refresh_image_key_seed(self):
+        self.cfg_dword = 4096
+        self.image_digest = "a1" * 16
 
 
 def bare_collector(tmp_path):
@@ -585,11 +585,7 @@ class FakeWXNoCfg(FakeWX):
 
 
 def test_media_key_takes_cfg_without_opening_a_second_reader(tmp_path, monkeypatch):
-    """cfg 缺失时只从**当前**读取器要编号，绝不重开一个 IsolatedDB。
-
-    两个读取器各有一套 ``_build_locks``，会同时重建同一份解密缓存，Windows 上
-    rename 撞上没关的只读句柄就是 ``[WinError 5] 拒绝访问``（实测踩过）。
-    """
+    """cfg 缺失时只从当前读取器补种子，不创建第二个读取器。"""
     import niannian.wechat as wxmod
 
     monkeypatch.setattr(wxmod, "wechat_running", lambda: True)
@@ -605,9 +601,45 @@ def test_media_key_takes_cfg_without_opening_a_second_reader(tmp_path, monkeypat
     collector._ensure_media_key()
 
     assert touched == []                       # 没有第二个读取器
-    assert wx.cfg_dword == 4096                # 编号填回同一个对象
+    assert (wx.cfg_dword, wx.image_digest) == (4096, "a1" * 16)
     assert media.prepared == 1
 
+
+def test_isolated_reader_refreshes_v42_seed_in_the_collector_thread(tmp_path, monkeypatch):
+    """真实 IsolatedDB 从同一对象补取新版图片种子，采集线程统一调度。"""
+    import niannian.wechat as wxmod
+
+    monkeypatch.syspath_prepend(str(ROOT / "wechatauto-replica"))
+    from wechatauto import db as upstream_db
+
+    account = "wxid_me_13a7"
+    (tmp_path / account / "db_storage").mkdir(parents=True)
+    monkeypatch.setattr(upstream_db, "list_accounts", lambda _: [{"account": account}])
+
+    def no_keys(self, master_key=None):
+        self.master_key = None
+        self.cfg_dword = None
+        self.image_digest = None
+
+    monkeypatch.setattr(upstream_db.WeChatDB, "_load_or_extract_keys", no_keys)
+    monkeypatch.setattr(upstream_db.WeChatDB, "_find_weixin_pids", lambda self: [1, 2])
+    digest = "b2" * 16
+    monkeypatch.setattr(upstream_db, "extract_image_key_seed",
+                        lambda pid: (4096, digest) if pid == 2 else None)
+    monkeypatch.setattr(wxmod, "wechat_running", lambda: True)
+
+    collector = bare_collector(tmp_path)
+    reader = open_isolated_db(tmp_path, {"wechat_db_dir": str(tmp_path),
+                                        "wechat_account": account})
+    reader.cfg_dword = 2048
+    reader.image_digest = "stale"
+    collector._wx = reader
+    collector._media = FakeKeyMedia()
+    collector._ensure_media_key()
+
+    assert collector._wx is reader
+    assert (reader.cfg_dword, reader.image_digest) == (4096, digest)
+    assert collector._media.prepared == 1
 
 def test_no_wechat_does_not_burn_the_heavy_cooldown(tmp_path, monkeypatch):
     """微信没开时那一次只是便宜地查了进程表，**不许占用 120 秒的重活冷却**。

@@ -393,10 +393,8 @@ class Collector:
         原来把两件事共用一个冷却，结果"微信还没开"那一次白问就把 120 秒占掉了，
         用户打开微信后还要再等两分钟才见到图（实测就是这个坑）。
 
-        cfg 编号只从**当前这个**读取器上要：``extract_master_key()`` 是纯读微信进程，
-        拿到就填回同一个对象。**不要**在这里重开一个 IsolatedDB——两个读取器各自一套
-        ``_build_locks``，会同时重建同一份解密缓存，Windows 上 rename 撞上没关的只读
-        句柄就是 ``[WinError 5] 拒绝访问``（实测踩过）。
+        图片密钥种子填回当前读取器；不要重开 IsolatedDB，否则两套建库锁可能同时重建
+        同一份解密缓存，Windows 上会因未关闭的只读句柄拒绝替换文件。
         """
         media = self._media
         if media is None or media.key_ready:
@@ -410,10 +408,7 @@ class Collector:
         if now < self._next_key_at:
             return
         self._next_key_at = now + MEDIA_KEY_RETRY_SECONDS
-        if getattr(self._wx, "cfg_dword", None) is None:
-            got = self._wx.extract_master_key()
-            if got:
-                self._wx.cfg_dword = got[1]
+        self._wx._refresh_image_key_seed()
         media.prepare_key()
 
     def _history_limit(self, session: dict) -> int:

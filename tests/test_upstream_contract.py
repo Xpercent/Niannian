@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 READER_SURFACE = {
     "wxid": "Collector._attach 取当前账号",
     "get_self_info": "Collector._attach",
-    "extract_master_key": "Collector._ensure_media_key（只填回同一个读取器，不再开一个）",
+    "_find_weixin_pids": "IsolatedDB._refresh_image_key_seed 补取当前账号的图片种子",
     "get_sessions": "Collector._sync_catalog",
     "get_messages": "Collector._import_recent（limit/offset 翻页）",
     "get_new_messages": "Collector._poll_followed（since_seq 增量）",
@@ -71,6 +71,9 @@ def _missing(owner, names):
 
 def test_upstream_reader_surface_intact(upstream):
     we_chat_db, _ = upstream
+    from wechatauto.db import extract_image_key_seed
+
+    inspect.signature(extract_image_key_seed).bind(1)
     lost = _missing(we_chat_db, READER_SURFACE)
     assert not lost, "上游读取器接口变了，这些调用点要跟着改：" + "；".join(
         f"{name}（{where}）" for name, where in sorted(lost.items()))
@@ -116,7 +119,7 @@ def test_upstream_call_shapes_match_positional_arguments(upstream):
     assert names(media_downloader._write_decrypted)[:4] == [
         "self", "data", "stem", "save_dir"]
     assert names(media_downloader._scan_aes_key)[:2] == ["self", "monitor"], (
-        "monitor 参数不在第二位：prepare_key 会漏出上游的循环扫描，那是转圈两分钟的根因")
+        "monitor 参数不在第二位：念念必须拦住解图时的循环扫描")
     assert names(we_chat_db.get_messages)[:2] == ["self", "user"]
     assert "since_seq" in names(we_chat_db.get_new_messages), (
         "增量读取不再按 since_seq，水位增量要重新对接")

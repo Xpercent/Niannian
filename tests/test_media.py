@@ -273,3 +273,50 @@ def test_wxgf_override_only_steps_in_when_upstream_gives_up(monkeypatch):
                         lambda hevc, exe: seen.append((hevc, exe)) or b"ours")
     assert downloader._wxgf_to_jpg(b"wxgf") == b"ours"
     assert seen == [(b"hevc-stream", "ffmpeg")]
+
+
+def test_v2_image_uses_digest_and_does_not_scan_on_key_mismatch(tmp_path, monkeypatch):
+    """新版摘要能解带 XOR 尾部的图片；另一把钥匙加密的图片不能触发扫描。"""
+    from hashlib import md5
+    from struct import pack
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    from niannian.media import ImageStore, build_downloader
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "wechatauto-replica"))
+    from wechatauto.media import MediaDownloader, V2_MAGIC
+
+    user = "wxid_other"
+    attach = tmp_path / "msg" / "attach" / md5(user.encode()).hexdigest() / "2026-01" / "Img"
+    attach.mkdir(parents=True)
+    wx = SimpleNamespace(account="wxid_me", wxid="wxid_me", account_dir=str(tmp_path),
+                         workdir=str(tmp_path), cfg_dword=77, image_digest="ab" * 16)
+    head, tail = b"\xff\xd8\xffimage", b"\xff\xd9"
+
+    def write_image(name, key):
+        padding = bytes([16 - len(head)]) * (16 - len(head))
+        enc = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
+        (attach / f"{name}.dat").write_bytes(
+            V2_MAGIC + pack("<LLB", len(head), len(tail), 0)
+            + enc.update(head + padding) + enc.finalize()
+            + bytes(b ^ wx.cfg_dword for b in tail))
+
+    scans = []
+
+    def scan(self, monitor=False, **kwargs):
+        scans.append(monitor)
+        return None
+
+    monkeypatch.setattr(MediaDownloader, "_scan_aes_key", scan)
+    first, second = "1" * 32, "2" * 32
+    write_image(first, wx.image_digest[:16].encode())
+    store = ImageStore(build_downloader(wx), tmp_path, wx.wxid)
+    linked = store.attach(user, first, "first")
+    assert store.resolve(linked["local_file"]).read_bytes() == head + tail
+
+    write_image(second, b"x" * 16)
+    assert store.attach(user, second, "second") is None
+    assert store.key_ready is True          # 单张图片验钥失败不废弃账号级钥匙
+    assert scans == []                      # 解图本身不进入扫描

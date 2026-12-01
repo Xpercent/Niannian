@@ -1265,3 +1265,54 @@ AGENTS 记的是"连续 13 批之后智谱限流"，现在 Google 第 4 批就�
   基线；也说明"宁可不建"与"尽量不漏"之间的边界仍由模型现场拿捏。
 - 剩下两个已知取舍：**早上/课间的期限落 23:59**（T22 今天上午的课，上午过完也不进
   "已逾期"）；**T12 考试截图仍然只有催办、没有原件**（1B 没做，用户定"先不做"）。
+
+## wechatauto-replica 升到 1.3.0.2（微信 4.2.0.53），真机对撞通过（2026-12-01）
+
+本机微信升到了 **4.2.0.53**，旧 pin 1.2.6.1 的图片密钥链（`global_config` 地标 +
+`CFG_PTR_BACK`）在新版失效；子模块从 `62503d7` 切到 **`fb883c5`（1.3.0.2）**。
+`git log --oneline 62503d7..fb883c5` 之间最要紧的是 `7314a40`：图片密钥改成
+**被动只读提取链** `extract_image_key_seed(pid)`——`mgr 单例 → account → cfgDword +
+imageDigest(MD5hex32)`，旧 cfg 链保留为老版本回退；同时上游新增 V2 图片格式与
+`ImageKeyUnavailable`。**读消息那段（`get_messages` / `_export_row` / `_msg_type_name` /
+`_friendly_content` / `_resolve_sender`）在两个 pin 之间一处未动**（`git diff` 里
+一个 `@@` 都没碰这些函数），所以气泡上的署名/正文不因这次升级改变。
+
+适配只动了三处（都不碰 submodule 内部）：
+
+- `wechat_db.py`：`IsolatedDB` 子类加 `_refresh_image_key_seed()`——遍历
+  `_find_weixin_pids()` 用 `extract_image_key_seed` 把 `(cfg_dword, image_digest)`
+  填回**当前读取器**。上游只在建库时取一次种子，服务先起、微信后起时得靠采集线程补。
+- `wechat.py`：`_ensure_media_key()` 改调 `_refresh_image_key_seed()` 再
+  `media.prepare_key()`。仍是"一个进程只有一个读取器"：种子折回同一个对象，
+  不重开 `IsolatedDB`。
+- `media.py`：下载器子类拦掉 `_scan_aes_key(monitor=True)`（返回 None）。上游
+  `_resolve_aes_key` 在钥匙验不过时会隐式进 monitor 循环扫（每 2 秒重扫、最长 120 秒，
+  占着 GIL 把请求线程饿死），V2 图片"账号钥匙在手、这一张解不开"的情形会常态化触发
+  它；`prepare_key()` 的显式单次扫描（`monitor=False`）不受影响。
+- 契约守卫：`READER_SURFACE` 里 `extract_master_key` 换成 `_find_weixin_pids`，
+  并绑定 `extract_image_key_seed(pid)` 的位置参数；`_scan_aes_key` 的 `monitor`
+  仍是第二位。新增两条用例：V2 按 digest 解密且验钥失败不触发扫描（`key_ready`
+  保持 True）、真实 `IsolatedDB` 在采集线程里补到 4.2.0.53 种子。
+
+**真机只读对撞**（`data/_upgrade_check.py`，停服后跑；只输出计数，不打印正文与密钥）：
+关注会话 1 个、本地 913 条、微信 4.2.0.53、上游版本 1.3.0.2、同账号。
+
+- 上游重读 1171 行，按 `source_id` 对上 **893** 条；`sender_key` / 解析出的
+  `resolved_sender` / `sender_name` / `is_self` / `content` / `message_type` /
+  `sort_seq` **全部 0 不一致**——署名与正文在这两个 pin 下完全稳定。
+- 上游多出 278 条，**全部低于水位**（导入窗口外的旧历史；增量轮询按设计不回头补），
+  按月份 10 月 259 / 11 月 18 / 12 月 1——后两撮是迟到的旧 `sort_seq` 回填。
+- 本地独有 20 条，按 `(sort_seq, local_id)` 都能在上游找到同一行、`create_time` 全同：
+  其中 10 条被微信自己改写成"系统消息"（新正文**全部**提到撤回；原类型是图片/文本/
+  表情/文件），另 10 条卡片正文被微信刷新。**不是升级引入**：上游读消息的代码没动，
+  变化发生在微信本地库本身（撤回改写 / 卡片刷新）。我们按 `INSERT OR IGNORE` 保留
+  入库时的原文，行为与"原文被撤回后照常可跳"一致。
+- 图片：已链接 122 张，0 缺失；新钥匙链（`image_digest` 优先）抽 6 张从原始 `.dat`
+  重新解密，与库里那份**逐字节一致**（wxgf 先走同一道 `_wxgf_to_jpg` 再比）。
+- 唯一异常文件是 1 个 `.wxgf`：ffmpeg 对该 HEVC 报
+  `vps_base_layer_internal_flag or vps_base_layer_available_flag not set`，
+  转不出来。它是旧 wxgf bug 期原样落盘的历史产物（另 11 个同类 `.wxgf` 无任何行引用，
+  是孤儿），**与本次升级无关**；已在 HANDOFF 记下，未动代码。
+
+用例：三个相关文件 **57 passed**；全量 **348 passed / 6 skipped**。服务停服后已用最终
+代码重启（`connected`）。子模块指针随本次提交一并入库，上游文件零改动。

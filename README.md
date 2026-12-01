@@ -129,7 +129,7 @@ niannian/        后端：config / storage（含 tasks 表与提炼诊断的 ext
                  llm（发一次模型请求）/ extract（提炼输入契约，纯函数）/
                  extractor（提炼轮次线程）/ api
 web/             前端（React 19 + Vite 7 + Tailwind 4，自建组件集）
-wechatauto-replica/  上游微信只读库（git submodule，锁定 1.2.6.1）
+wechatauto-replica/  上游微信只读库（git submodule，锁定 1.3.0.2）
 tests/           pytest（存储、规范化、图片与钥匙闸门、采集线程状态机、
                  上游私有接口契约、真机 fixture 离线回放、提炼的输入契约与轮次、
                  提炼诊断的留档与只读接口）

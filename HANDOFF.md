@@ -4,19 +4,29 @@
 `docs/REFACTOR-LOG.md`（历史归档，追加式），有约束力的规则在 `AGENTS.md`，
 对外说明与接口清单在 `README.md`。同一件事不要往这里抄第二遍。
 
-## 接手优先：wechatauto-replica 升级
+## wechatauto-replica 升级已完成（2026-12-01）
 
-- **未提交**：子模块工作树已从 `1.2.6.1` 切到 `1.3.0.2`（`fb883c5`），与当次拉取的 `origin/main` 一致。适配在 `niannian/media.py`、`niannian/wechat.py`、`niannian/wechat_db.py`；相关测试为 `tests/test_media.py`、`tests/test_wechat.py`、`tests/test_upstream_contract.py`。`AGENTS.md` 和 `README.md` 的版本说明已更新。
-- **已验证**：最后一次代码改动之后，`.venv/Scripts/python.exe -m pytest -q tests/test_media.py tests/test_upstream_contract.py tests/test_wechat.py`：**57 passed**。更早的全量结果是 **348 passed / 6 skipped**，不覆盖之后的改动。
-- **图片行为**：缺钥匙时，采集线程在同一个读取器上刷新图片种子，再尝试准备钥匙；上游解图的隐式循环扫描已拦截。单张 V2 图片验钥失败，不丢弃账号级钥匙；未验证运行中账号级钥匙实际轮换时能否恢复。
-- **下一步：真机只读对照**。最近一次探测时，8765 上的服务返回 `connected`，未确认运行进程加载了最终代码。先确认服务状态并停服，避免同时打开同一解密缓存。下文提到的 `data/_upgrade_check.py` 在本机未找到；用等效只读检查，按 `source_id` 对照关注会话已有消息的发送者与正文，并抽验本地图片。只输出计数，不打印聊天正文或密钥。不要清库，也不要驱动微信界面或触发附件下载。
-- **收尾**：真机复核后在 `docs/REFACTOR-LOG.md` 追加升级记录，并用 eval `commit` 提交本轮适配与子模块指针；指针需在草稿里显式选中。先审范围，不带入无关改动，也不改子模块内部文件。
+- 子模块已从 1.2.6.1 升到 **1.3.0.2（`fb883c5`）**并提交；适配只有三处（读取器补种子、
+  采集线程调用、下载器拦掉 monitor 扫描），上游文件零改动。过程与实测见
+  `docs/REFACTOR-LOG.md` 2026-12-01 那一节。本机微信 4.2.0.53，服务已用最终代码重启。
+- **真机只读对撞通过**：关注会话 913 条里 893 条按 `source_id` 对上游重读，发送者/正文/
+  类型/排序 **0 不一致**；上游多出的 278 条全部低于水位（窗口外旧历史）；本地独有的
+  20 条是微信自己改写的行（10 条撤回改写、10 条卡片刷新），与升级无关。图片 122 张
+  0 缺失，抽 6 张用新钥匙链重解密逐字节一致。
+- **待你决定**：媒体目录里有 1 个仍被引用的 `.wxgf`（浏览器显示破图）与 11 个无引用的
+  `.wxgf` 孤儿。ffmpeg 对该 HEVC 流报 `vps_base_layer_*` 未置位，转不出来；这是旧 wxgf
+  bug 期落盘的历史文件，与本轮升级无关。要不要①清掉 11 个孤儿、②那条被引用的行怎么处理
+  （重挑一档 / 留着），说一声。
+- **仍未验证**：运行中微信重启导致账号级图片钥匙轮换时能否自愈——`key_ready` 一旦为真
+  就不再重取种子，`attach` 解不开只会进冷却。要修就是在 `ImageStore.attach` 里把
+  "钥匙验不过"与"本机没文件"分开处理，等你说。
+- `data/_upgrade_check.py` 已按交接补回（只读、只输出计数），**下次 bump pin 前停服跑它**。
 
 ## 当前状态
 
 阶段：**第一轮与第二轮（合并）都已上线**；模型接入是"一框原样 JSON"（见下面那条与
 `docs/REFACTOR-LOG.md` 2026-10-21 那一节）。
-服务 `python -m niannian` → http://127.0.0.1:8765，`pytest` **340 passed / 6 skipped**，
+服务 `python -m niannian` → http://127.0.0.1:8765，`pytest` **348 passed / 6 skipped**，
 `tsc --noEmit` 与 `npm run build` 干净。**改完提示词或渲染形状要重启服务才对下一轮生效**
 （`DEFAULT_SYSTEM_PROMPT` / `MERGE_SYSTEM_PROMPT` 与渲染代码都是起进程时读进来的）。
 
@@ -228,7 +238,7 @@ description 里出现「（注：原定16日截止，现已过期）」——**�
   文件名按 `<会话>_<sort_seq>[_档位]` 生成，所以重采是覆盖而不是堆积（本轮核对：孤儿 0）。
 - `data/wechat/cache/` 那份解密缓存**不用重建**，重启直接复用（`STAMP_VERSION` 没动）。
 - `data/_upgrade_check.py` 是子模块升级的存量复核脚本（当前代码路径重读关注会话 vs
-  库里已存的发送者/正文）：**下次 bump pin 前先停服跑它**，再看
-  `tests/test_upstream_contract.py`。跑 `scripts/capture_fixtures.py` 同样要先停服务
+  库里已存的发送者/正文，外加本地图片抽验；只输出计数，不打印正文与密钥）：
+  **下次 bump pin 前先停服跑它**，再看 `tests/test_upstream_contract.py`。跑 `scripts/capture_fixtures.py` 同样要先停服务
   （同一份解密缓存不该被两个读取方同时开）。
 - `data/` 下的 `*.py` / `*.json` 都是排查脚本与快照，`data/` 整体不入库。

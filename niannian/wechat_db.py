@@ -64,7 +64,7 @@ def open_isolated_db(root: Path, settings: dict):
     candidate = root / "wechatauto-replica"
     if str(candidate) not in sys.path and candidate.is_dir():
         sys.path.insert(0, str(candidate))
-    from wechatauto.db import WeChatDB, list_accounts
+    from wechatauto.db import WeChatDB, extract_image_key_seed, list_accounts
 
     cache_root = Path(root) / "data" / "wechat" / "cache"
     cache_root.mkdir(parents=True, exist_ok=True)
@@ -109,6 +109,14 @@ def open_isolated_db(root: Path, settings: dict):
 
         def _stable_key_dirs(self):
             return [str(cache_root / "keys")]
+
+        def _refresh_image_key_seed(self) -> None:
+            """微信运行时刷新图片派生种子，保留旧版 cfg 回退。"""
+            for pid in self._find_weixin_pids():
+                seed = extract_image_key_seed(pid)
+                if seed:
+                    self.cfg_dword, self.image_digest = seed
+                    return
 
         def _each_shard(self, user: str, wanted: set, collect) -> dict:
             """在该会话命中的每个消息分片上跑一次 collect(conn, table, wanted)。

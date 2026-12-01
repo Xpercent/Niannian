@@ -101,14 +101,19 @@ def hevc_to_jpg(hevc: bytes, exe: str) -> bytes | None:
 
 
 def build_downloader(wx):
-    """上游的图片下载器，加一处覆写：wxgf 转码失败时补一次带 ``-f hevc`` 的尝试。
+    """只读解图，不走上游的循环扫描；wxgf 转码失败时补试 ``-f hevc``。
 
-    不改 submodule（AGENTS.md 把它当第三方依赖）。**先让上游自己转**——它哪天修好
-    这段，下面的兜底就自动不再触发；只有它返回 None 我们才接手。
+    转码先让上游自己试，只有它返回 None 才接手。
     """
     from wechatauto.media import MediaDownloader
 
     class Downloader(MediaDownloader):
+        def _scan_aes_key(self, monitor=False, **kwargs):
+            # V2 按目标密文验钥匙，已就绪的钥匙也可能解不开这一张。
+            if monitor:
+                return None
+            return super()._scan_aes_key(monitor=False, **kwargs)
+
         def _wxgf_to_jpg(self, data):
             got = super()._wxgf_to_jpg(data)
             if got:
