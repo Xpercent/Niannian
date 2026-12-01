@@ -1272,8 +1272,9 @@ AGENTS 记的是"连续 13 批之后智谱限流"，现在 Google 第 4 批就�
 `CFG_PTR_BACK`）在新版失效；子模块从 `62503d7` 切到 **`fb883c5`（1.3.0.2）**。
 `git log --oneline 62503d7..fb883c5` 之间最要紧的是 `7314a40`：图片密钥改成
 **被动只读提取链** `extract_image_key_seed(pid)`——`mgr 单例 → account → cfgDword +
-imageDigest(MD5hex32)`，旧 cfg 链保留为老版本回退；同时上游新增 V2 图片格式与
-`ImageKeyUnavailable`。**读消息那段（`get_messages` / `_export_row` / `_msg_type_name` /
+imageDigest(MD5hex32)`，旧 cfg 链保留为老版本回退；同时上游新增 `ImageKeyUnavailable`
+与按目标密文验钥（`_resolve_aes_key(probe)`——V2 格式 1.2.6.1 就有，不是这轮新增）。
+**读消息那段（`get_messages` / `_export_row` / `_msg_type_name` /
 `_friendly_content` / `_resolve_sender`）在两个 pin 之间一处未动**（`git diff` 里
 一个 `@@` 都没碰这些函数），所以气泡上的署名/正文不因这次升级改变。
 

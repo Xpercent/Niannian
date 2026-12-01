@@ -116,8 +116,9 @@ cd web && npm run dev                   # 前端热更新，/api 代理到 8765
   `_extract_hevc` 已进契约守卫清单。
 - 上游 `MediaDownloader` 的 `_image_files` / `decrypt_image` / `_write_decrypted`
   是这里复用的三个私有方法（定位、解密、按文件头判格式落盘 + wxgf→jpg）；
-  弄钥匙再加四个：`_derive_cfg_key` / `_load_persisted_key` /
-  `_scan_aes_key(monitor=False)` / `_persist_key`，注入槽位是 `_image_key`。
+  弄钥匙再加六个：`_derive_cfg_key` / `_load_persisted_key` /
+  `_scan_aes_key(monitor=False)` / `_persist_key` / `_find_weixin_pids` /
+  `extract_image_key_seed(pid)`，注入槽位是 `_image_key`。
 
 
 ## 钥匙与线程：谁干什么（"一直转圈"那轮的定论）
@@ -135,7 +136,7 @@ cd web && npm run dev                   # 前端热更新，/api 代理到 8765
 - 采集线程每轮多做三件：`_catchup_images()`（关注会话里缺链接的图片行，限量 30、新→旧）、
   `_upgrade_images()`（有链接但还没到原图的行，真扫 10 行 + 内存冷却，见上面那条图片事实）、
   `_ensure_media_key()`（缺钥匙时补，**两把时间要分开**：`wechat_running()` 只是查进程表，
-  5 秒问一次；取 cfg / 扫内存是几十秒级重活，120 秒冷却。**别把两者共用一个冷却**——
+  5 秒问一次；取种子 / 扫内存是几十秒级重活，120 秒冷却。**别把两者共用一个冷却**——
   冷却被"微信还没开"那次白问占掉，用户打开微信后还要再等满两分钟才见到图，实测踩过）。
 - **一个进程里只能有一个读取器**：补图片种子时只更新**当前读取器**，
   **不要**再 `open_isolated_db()` 重开一个。上游的建库锁登记表
