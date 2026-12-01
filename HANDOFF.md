@@ -4,6 +4,14 @@
 `docs/REFACTOR-LOG.md`（历史归档，追加式），有约束力的规则在 `AGENTS.md`，
 对外说明与接口清单在 `README.md`。同一件事不要往这里抄第二遍。
 
+## 接手优先：wechatauto-replica 升级
+
+- **未提交**：子模块工作树已从 `1.2.6.1` 切到 `1.3.0.2`（`fb883c5`），与当次拉取的 `origin/main` 一致。适配在 `niannian/media.py`、`niannian/wechat.py`、`niannian/wechat_db.py`；相关测试为 `tests/test_media.py`、`tests/test_wechat.py`、`tests/test_upstream_contract.py`。`AGENTS.md` 和 `README.md` 的版本说明已更新。
+- **已验证**：最后一次代码改动之后，`.venv/Scripts/python.exe -m pytest -q tests/test_media.py tests/test_upstream_contract.py tests/test_wechat.py`：**57 passed**。更早的全量结果是 **348 passed / 6 skipped**，不覆盖之后的改动。
+- **图片行为**：缺钥匙时，采集线程在同一个读取器上刷新图片种子，再尝试准备钥匙；上游解图的隐式循环扫描已拦截。单张 V2 图片验钥失败，不丢弃账号级钥匙；未验证运行中账号级钥匙实际轮换时能否恢复。
+- **下一步：真机只读对照**。最近一次探测时，8765 上的服务返回 `connected`，未确认运行进程加载了最终代码。先确认服务状态并停服，避免同时打开同一解密缓存。下文提到的 `data/_upgrade_check.py` 在本机未找到；用等效只读检查，按 `source_id` 对照关注会话已有消息的发送者与正文，并抽验本地图片。只输出计数，不打印聊天正文或密钥。不要清库，也不要驱动微信界面或触发附件下载。
+- **收尾**：真机复核后在 `docs/REFACTOR-LOG.md` 追加升级记录，并用 eval `commit` 提交本轮适配与子模块指针；指针需在草稿里显式选中。先审范围，不带入无关改动，也不改子模块内部文件。
+
 ## 当前状态
 
 阶段：**第一轮与第二轮（合并）都已上线**；模型接入是"一框原样 JSON"（见下面那条与
