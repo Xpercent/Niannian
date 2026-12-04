@@ -20,7 +20,7 @@
 ```powershell
 .venv\Scripts\python -m niannian        # 后端 + 托管 web/dist
 .venv\Scripts\python -m pytest -q       # 唯一自动化验证
-cd web && npm run dev                   # 前端热更新，/api 代理到 8765
+cd web && pnpm run dev                   # 前端热更新，/api 代理到 8765
 ```
 真机验证需要本机已登录微信 4.x（只读解密其本地库）。
 

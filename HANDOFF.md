@@ -28,7 +28,7 @@
 阶段：**第一轮与第二轮（合并）都已上线**；模型接入是"一框原样 JSON"（见下面那条与
 `docs/REFACTOR-LOG.md` 2026-10-21 那一节）。
 服务 `python -m niannian` → http://127.0.0.1:8765，`pytest` **348 passed / 6 skipped**，
-`tsc --noEmit` 与 `npm run build` 干净。**改完提示词或渲染形状要重启服务才对下一轮生效**
+`tsc --noEmit` 与 `pnpm run build` 干净。**改完提示词或渲染形状要重启服务才对下一轮生效**
 （`DEFAULT_SYSTEM_PROMPT` / `MERGE_SYSTEM_PROMPT` 与渲染代码都是起进程时读进来的）。
 
 已跑通的闭环：只读采集本机微信 4.x → 非文本正文按类型出中文摘要（清单就是

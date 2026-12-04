@@ -21,13 +21,13 @@ python -m venv .venv
 .venv\Scripts\pip install -e wechatauto-replica fastapi uvicorn pytest openai
 .venv\Scripts\pip install -e .          # 可选：安装后端包（也可免安装直接运行）
 cd web
-npm install
-npm run build                            # 产物输出到 web/dist，由 FastAPI 托管
+pnpm install
+pnpm run build                            # 产物输出到 web/dist，由 FastAPI 托管
 cd ..
 .venv\Scripts\python -m niannian         # 打开 http://127.0.0.1:8765
 ```
 
-开发前端时可另开 `npm run dev`（Vite 会把 /api 代理到 8765）。
+开发前端时可另开 `pnpm run dev`（Vite 会把 /api 代理到 8765）。
 
 ## 配置
 
